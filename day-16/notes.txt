@@ -79,6 +79,25 @@ spec:
         matchLabels:
           kubernetes.io/metadata.name: test
 
+All clients are blocked coz the Ingress are running on another namespace (controller)
+
+So to solve add another namespace Selector
+
+- namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: ingress-nginx
+
+Or instead of mathLabels use matchExpressions
+
+- namespaceSelector:
+    matchExpressions:
+      - key: kubernetes.io/metadata.name
+        operator: in
+        values: ["ingress-nginx", "test"]
+
+
+
+
 
 
 
