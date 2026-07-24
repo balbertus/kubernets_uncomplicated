@@ -3,14 +3,14 @@ Day-17 - RBAC (Role-Based Access Control)
 This is an essential mechanism that allow Sys Admin to define access rules to Users and Services
 inside a Kubernetes Cluster.
 
-What is RBAC, ROle, RoleBinding, ClusterRole and ClusterRoleBinding
+What is RBAC, Role, RoleBinding, ClusterRole and ClusterRoleBinding
 
 1. RBAC 
     Specific Permissions: for Users and GroupUsers
     SysAdmins can control who have acess and which resources and how they can get access and use all resources
 
     Example: 
-    DEV - Can not access alll cluster resources. Just could control Pods into namespace called DEV as:
+    DEV - Can not access all cluster resources. Just could control Pods into namespace called DEV as:
         Create
         Admin 
 
@@ -19,4 +19,114 @@ What is RBAC, ROle, RoleBinding, ClusterRole and ClusterRoleBinding
     Its common token used to ServiceAccount that is no human
     User developer for human
 
-Process to create a Certificate.
+Creating a Certificate to user account.
+# openssl genrsa -out developer.key 2048
+Its create private key
+# openssl req -new -key developer.key -out developer.csr -subj "/CN=developer"
+Its create a Certificate Request
+developer.key
+developer.csr
+
+Make it as code base64
+cat developer.cer | base64 | tr -d '\n'
+ them copy the content
+
+Create the manifest to K8s
+Manifest
+apiVersion: certificates.k8s.io/v1
+kind: CertificateSigningRequest
+metadata:
+  name: developer
+spec:
+  reqiest: "paste here the content of developer.csr"
+  signerName: kubernetes.io/kube-apiserver-client
+  expirationSeconds: 31536000 # one year
+  usages:
+  - client auth
+
+save and apply this yaml file
+# kubectl apply developer.yml
+
+# kubectl get csr
+It will be as Pending condition because needs to be approved.
+
+Check first of all with
+# kubectl decribe csr developer
+
+# kubectl certificate approve developer
+and 
+# kubectl get csr developer -o jsonpath='{.status.certificate}' | base64 --decode > developer.crt
+
+Now We have our certificate auto-sgned as developer.crt.
+
+2. API-resources and creating our first Role
+# kubectl api-resources
+# kubectl api-resources |grep pods
+# kubectl api-resources |grep deployments
+# kubectl api-resources |grep CertificateSigningRequest
+
+Listing a Kubernetes resources called "core":
+# kubectl api-resources --namespaced=false
+
+
+Manifest
+# role-developer.yml
+apiVersion: rebac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: developer
+  namespace: deve
+rules:
+- apiGroups: [""] # only pods
+  resources: ["pods"]
+  verbs: ["list", "create", "get"]
+
+Apply and check
+
+# kubectl get role -n dev developer
+# kubectl describe role -n deve developer
+
+3. Associate your new Role to the user. So start now creating a RoleBinding.
+Manifest
+rolebindig-developer.yml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: developer
+  namespace: dev
+subjects:
+- kind: User
+  name: developer
+roleRef:
+  kind: Role
+  name: developer
+  apiGroup:rbac.authorization.k8s.io
+
+Apply and check
+# kubectl describe rolebindings.rbac.authorization.k8s.io -n dev
+# kubectl get rolebindings -n dev
+
+4. Configuring our "user" and a new context with kubectl config
+# kubeclt config set-credentials developer --client-certificate developer.crt --client-key developer.key --embed-certs
+
+# kubectl config get-users # bring all users that are into ./kubeconfig context.
+# kubectl config set-context developer-aula --cluster kind-dev --namespace dev --user developer
+# kubectl config get-contexts
+
+Switch to context "develoiper-aula"
+# kubectl config use-context developer-aula
+
+Check permissions, try to use any outher resource
+# kubectl run nginx --image nginx
+# kubectl delete pods nginx # certainly will get error coz We have this permissions previously on the rolebinding
+rules:
+- apiGroups: [""] # only pods
+  resources: ["pods"]
+  verbs: ["list", "create", "get"]
+Will Work 
+# kubectl get pods 
+but not
+# kubectl get svc
+
+Check with
+# kubectl get role -n dev developer -o yaml
