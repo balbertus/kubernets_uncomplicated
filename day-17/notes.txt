@@ -130,3 +130,112 @@ but not
 
 Check with
 # kubectl get role -n dev developer -o yaml
+
+Also see ClusterRole and ClusterRolebinding in case needs to apply same RBAC for Cluster level.
+
+One important way to authenticate at K8s is about Tokens. It's used to Service Account authentications.
+Best Practice> Don't grant permissions to the default ServiceAccount. Create dedicated SAs for Pods that need API access
+
+Create a Service Account
+Manifest
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: service-account
+  namespace: dev
+
+Or 
+$ kubectl create serviceaccount service-account -n dev
+
+Apply the yaml if its the case
+
+$ kubectl apply -f service-account.yaml
+
+$ kubectl get serviceaccounts service-account -o yaml
+
+Create a secret to the Service Account
+
+Manifest
+apiVersion: v1
+kind: Secret
+metadata:
+  name: service-account-token
+  annotations:
+    kubernetes.io/service-account.name: service-account
+type: kubernetes.io/service-account-token
+
+Apply and get it
+
+$ kubectl get secrets service-account-token -o yaml
+
+This command is used to get the Token created above.
+
+$ kubectl get secret service-account-token -o jsonpath='{.data.token}' | base64 --decode
+
+On this way decode show the Token decripted.
+
+Creating a Role for our Service Account
+
+Manifest:
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: service-account-role
+  namespace: dev
+rules:
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list", "watch"]
+
+Who will use this role will be allow to get, list and watch into pods resources for namespace dev only!
+
+$ kubectl apply -f service-account-role.yaml
+
+Next create a Rolebinding
+manifest
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: service-account-rolebinding
+  namespace: dev
+subjects:
+- kind: ServiceAccount
+  name: service-account
+  namespace: dev
+roleRef:
+  kind: Role
+  name: service-account-role
+  apiGroups: rbac.authorization.k8s.io
+
+Apply and check
+
+$ kubectl get roles
+$ kubectl get rolebindings
+
+Use Token of the Service Account
+
+We will create a Pod that will use the Token of the ServiceAccount to access the Cluster.
+
+Manifest:
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pod-service-account
+  namespace: dev
+spec: 
+  serviceAccountName: service-account
+  containers:
+  - name: curl-container
+    image: curlimages/curl
+    command: ["sleep", "infinity"]
+
+The Tokens can be found at container (created) on the path /var/run/secrets/kubernetes.io/serviceaccount the file called token
+
+Use this to confirm
+
+$ kubectl exec -it pod-service-account -- ls /var/run/secrets/kubernetes.io/serviceaccount
+$ kubectl exec -it pod-service-account -- cat /var/run/secrets/kubernetes.io/serviceaccount/token
+
+
+
+
