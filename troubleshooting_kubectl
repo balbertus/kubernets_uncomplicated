@@ -1,0 +1,120 @@
+The Silver Bullet — kind Kubernetes API Server Recovery
+PROVEN RECOVERY
+ No cluster recreation
+
+
+The root cause was missing API server TLS certificates. The fix was to regenerate only the API server certificate and key, signed by the existing Kubernetes CA.
+1. The problem
+The API server repeatedly crashed with:
+command failed err="open /etc/kubernetes/pki/apiserver.crt: no such file or directory"
+
+
+The cluster had:
+- Existing etcd data.
+- Existing Kubernetes CA and private key.
+- Existing control-plane and worker nodes.
+- Missing apiserver.crt and apiserver.key.
+2. The recovery procedure
+Step 1 — Back up the existing PKI
+docker exec balbertus-c1-control-plane \
+  tar -czf /var/tmp/k8s-pki-backup-before-recovery.tar.gz \
+  -C /etc/kubernetes pki
+
+
+Step 2 — Verify the kubeadm configuration
+docker exec balbertus-c1-control-plane \
+  cat /kind/kubeadm.conf
+
+
+Important configuration:
+apiServer:
+  certSANs:
+    - localhost
+    - 127.0.0.1
+
+clusterName: balbertus-c1
+kubernetesVersion: v1.35.0
+
+localAPIEndpoint:
+  advertiseAddress: 172.18.0.4
+  bindPort: 6443
+
+
+Step 3 — Regenerate ONLY the API server certificate
+The critical command
+docker exec balbertus-c1-control-plane \
+  kubeadm init phase certs apiserver \
+  --config /kind/kubeadm.conf
+
+
+Expected output:
+[certs] Generating "apiserver" certificate and key
+
+[certs] apiserver serving cert is signed for DNS names
+[balbertus-c1-control-plane kubernetes ... localhost]
+and IPs [10.96.0.1 172.18.0.4 127.0.0.1]
+
+
+This reuses the existing Kubernetes CA. It does not recreate etcd or the cluster.
+3. Verify certificate generation
+docker exec balbertus-c1-control-plane \
+  ls -lh /etc/kubernetes/pki/apiserver.crt \
+         /etc/kubernetes/pki/apiserver.key
+
+
+Inspect certificate details:
+docker exec balbertus-c1-control-plane \
+  openssl x509 \
+  -in /etc/kubernetes/pki/apiserver.crt \
+  -noout -subject -issuer -dates -ext subjectAltName
+
+
+4. Verify API server recovery
+Check the API server container:
+docker exec balbertus-c1-control-plane \
+  crictl ps -a --name kube-apiserver
+
+
+Test the API:
+curl -k https://127.0.0.1:44073/readyz
+
+
+Expected:
+ok
+
+
+5. Verify the entire cluster
+kubectl get nodes -o wide
+
+
+kubectl get pods -A -o wide
+
+
+kubeadm certs check-expiration
+
+
+6. Actual recovery result
+balbertus-c1
+HEALTHY
+Node	Status	Version
+balbertus-c1-control-plane	Ready	v1.35.0
+balbertus-c1-worker	Ready	v1.35.0
+balbertus-c1-worker2	Ready	v1.35.0
+
+
+API readiness: ok
+
+etcd: Existing data preserved.
+
+Cluster: Recovered without recreation.
+
+7. The one command to remember
+If this exact problem happens again, and the Kubernetes CA certificate and key are intact, the essential recovery command is:
+docker exec balbertus-c1-control-plane \
+  kubeadm init phase certs apiserver \
+  --config /kind/kubeadm.conf
+
+
+Important: This is a targeted fix for a missing API server certificate, not a universal Kubernetes recovery command. Always back up PKI first and verify the existing CA and kubeadm configuration. Never delete etcd data or regenerate the entire PKI to solve this particular problem.
+
+My recommendation: Save this procedure as your kind cluster recovery runbook. It is the exact procedure that successfully restored your cluster.
